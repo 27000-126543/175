@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { Card, Tabs, Table, Tag, Descriptions, Row, Col, Typography, Avatar } from 'antd'
-import { User, FileText, Wrench, Wallet } from 'lucide-react'
+import { Card, Tabs, Table, Tag, Descriptions, Row, Col, Typography, Avatar, Button, Space } from 'antd'
+import { User, FileText, Wrench, Wallet, LogOut } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import dayjs from 'dayjs'
 import { useAuthStore } from '@/stores/authStore'
 import { useContractStore } from '@/stores/contractStore'
 import { useRepairStore } from '@/stores/repairStore'
@@ -27,6 +29,7 @@ export default function ProfilePage() {
   const { contracts } = useContractStore()
   const { repairs } = useRepairStore()
   const { payments } = usePaymentStore()
+  const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState('contracts')
 
   const userId = currentUser?.id || 'u1'
@@ -39,6 +42,19 @@ export default function ProfilePage() {
 
   const userCommunity = communities.find((c) => c.id === currentUser?.communityId)
 
+  const unpaidTotal = myPayments
+    .filter((p) => p.status === 'unpaid' || p.status === 'overdue')
+    .reduce((sum, p) => sum + p.amount + p.lateFee, 0)
+
+  const inProgressRepairs = myRepairs.filter(
+    (r) => r.status === 'submitted' || r.status === 'assigned' || r.status === 'in_progress'
+  )
+
+  const activeContract = myContracts.find((c) => c.status === 'active')
+
+  const contractEndDate = activeContract ? dayjs(activeContract.endDate) : null
+  const daysToExpiry = contractEndDate ? contractEndDate.diff(dayjs(), 'day') : null
+
   const contractColumns = [
     {
       title: '合同编号',
@@ -50,6 +66,22 @@ export default function ProfilePage() {
       title: '房源',
       dataIndex: 'unitName',
       key: 'unitName',
+    },
+    {
+      title: '到期日期',
+      dataIndex: 'endDate',
+      key: 'endDate',
+      render: (endDate: string, record: typeof myContracts[0]) => {
+        const days = dayjs(endDate).diff(dayjs(), 'day')
+        return (
+          <Space>
+            <Text strong>{formatDate(endDate)}</Text>
+            {record.status === 'active' && days <= 90 && days >= 0 && (
+              <Tag color="orange">即将到期</Tag>
+            )}
+          </Space>
+        )
+      },
     },
     {
       title: '租期',
@@ -70,6 +102,16 @@ export default function ProfilePage() {
       render: (status: string) => (
         <Tag color={getStatusTagColor(status)}>{contractStatusLabels[status]}</Tag>
       ),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      render: (_: unknown, record: typeof myContracts[0]) =>
+        record.status === 'active' ? (
+          <Button type="link" size="small" onClick={() => navigate('/contract')}>
+            续租
+          </Button>
+        ) : null,
     },
   ]
 
@@ -154,7 +196,7 @@ export default function ProfilePage() {
     <div style={{ padding: 24, background: '#f5f6fa', minHeight: '100vh' }}>
       <Title level={3} style={{ color: '#1B3A5C', marginBottom: 24 }}>
         <User size={24} style={{ marginRight: 8, verticalAlign: 'middle' }} />
-        个人中心
+        住户服务台
       </Title>
 
       <Card
@@ -198,6 +240,84 @@ export default function ProfilePage() {
           </Descriptions>
         </div>
       </Card>
+
+      <Title level={4} style={{ color: '#1B3A5C', marginBottom: 16 }}>
+        快捷服务
+      </Title>
+      <Row gutter={16} style={{ marginBottom: 24 }}>
+        <Col span={6}>
+          <Card
+            hoverable
+            style={{ textAlign: 'center', borderRadius: 8 }}
+            bodyStyle={{ padding: '24px 16px' }}
+          >
+            <Wallet size={32} color="#1B3A5C" style={{ marginBottom: 12 }} />
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#1B3A5C', marginBottom: 4 }}>缴费管理</div>
+            <div style={{ fontSize: 24, fontWeight: 700, color: unpaidTotal > 0 ? '#ff4d4f' : '#52c41a', marginBottom: 8 }}>
+              {formatCurrency(unpaidTotal)}
+            </div>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>待缴金额</Text>
+            <Button type="primary" size="small" onClick={() => navigate('/payment')}>
+              前往缴费
+            </Button>
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card
+            hoverable
+            style={{ textAlign: 'center', borderRadius: 8 }}
+            bodyStyle={{ padding: '24px 16px' }}
+          >
+            <Wrench size={32} color="#1B3A5C" style={{ marginBottom: 12 }} />
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#1B3A5C', marginBottom: 4 }}>报修管理</div>
+            <div style={{ fontSize: 24, fontWeight: 700, color: inProgressRepairs.length > 0 ? '#fa8c16' : '#52c41a', marginBottom: 8 }}>
+              {inProgressRepairs.length} 单
+            </div>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>进行中报修</Text>
+            <Button type="primary" size="small" onClick={() => navigate('/repair')}>
+              查看报修
+            </Button>
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card
+            hoverable
+            style={{ textAlign: 'center', borderRadius: 8 }}
+            bodyStyle={{ padding: '24px 16px' }}
+          >
+            <LogOut size={32} color="#1B3A5C" style={{ marginBottom: 12 }} />
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#1B3A5C', marginBottom: 4 }}>退房申请</div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: '#595959', marginBottom: 4, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              {activeContract ? activeContract.unitName : '暂无生效合同'}
+            </div>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>当前合同</Text>
+            <Button type="primary" size="small" onClick={() => navigate('/move-out')} disabled={!activeContract}>
+              申请退房
+            </Button>
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card
+            hoverable
+            style={{ textAlign: 'center', borderRadius: 8 }}
+            bodyStyle={{ padding: '24px 16px' }}
+          >
+            <FileText size={32} color="#1B3A5C" style={{ marginBottom: 12 }} />
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#1B3A5C', marginBottom: 4 }}>续租申请</div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: '#595959', marginBottom: 4, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              {contractEndDate && daysToExpiry !== null
+                ? `距到期${daysToExpiry >= 0 ? daysToExpiry : 0}天`
+                : '暂无生效合同'}
+            </div>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+              {contractEndDate ? `到期日：${formatDate(activeContract!.endDate)}` : '合同到期日'}
+            </Text>
+            <Button type="primary" size="small" onClick={() => navigate('/contract')} disabled={!activeContract}>
+              申请续租
+            </Button>
+          </Card>
+        </Col>
+      </Row>
 
       <Card>
         <Tabs

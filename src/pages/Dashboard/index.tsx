@@ -449,7 +449,14 @@ export default function Dashboard() {
       return detailHeader + '\n' + detailRows
     }).join('')
 
-    const blob = new Blob(['\uFEFF' + summaryHeader + summaryRows + detailSections], { type: 'text/csv;charset=utf-8;' })
+    const warningSection = '\n\n预警明细\n即将到期合同\n住户,房源,到期日,剩余天数,月租\n'
+      + expiringContracts.map(r => `${r.applicantName},${r.unitName},${r.endDate},${r.remainingDays},${r.monthlyRent}`).join('\n')
+      + '\n\n逾期缴费\n住户,房源,欠费月份,金额,滞纳金,逾期天数\n'
+      + overduePaymentsData.map(r => `${r.applicantName},${r.unitName},${r.month},${r.amount},${r.lateFee},${r.overdueDays}`).join('\n')
+      + '\n\n多次违规住户\n住户,房源,违规类型,累计次数,是否触发清退\n'
+      + multiViolationResidents.map(r => `${r.applicantName},${r.unitName},${getViolationTypeLabel(r.type)},${r.violationCount},${r.evictionTriggered ? '是' : '否'}`).join('\n')
+
+    const blob = new Blob(['\uFEFF' + summaryHeader + summaryRows + detailSections + warningSection], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -539,6 +546,63 @@ export default function Dashboard() {
 
   const vacantUnits = useMemo(() => filteredUnits.filter(u => u.status === 'vacant'), [filteredUnits])
 
+  const expiringContracts = useMemo(() => {
+    const now = dayjs()
+    let result = contracts.filter(ct => {
+      if (ct.status !== 'active') return false
+      if (!filteredUnitIds.has(ct.housingUnitId)) return false
+      const end = dayjs(ct.endDate)
+      const diff = end.diff(now, 'day')
+      return diff >= 0 && diff <= 90
+    })
+    if (dateRange) {
+      result = result.filter(ct => {
+        const d = dayjs(ct.endDate)
+        return d.isAfter(dateRange[0].startOf('day').subtract(1, 'ms')) && d.isBefore(dateRange[1].endOf('day').add(1, 'ms'))
+      })
+    }
+    return result.map(ct => {
+      const remaining = dayjs(ct.endDate).diff(dayjs(), 'day')
+      return { ...ct, key: ct.id, remainingDays: remaining }
+    })
+  }, [contracts, filteredUnitIds, dateRange])
+
+  const overduePaymentsData = useMemo(() => {
+    let result = payments.filter(p => p.status === 'overdue')
+    result = result.filter(p => {
+      const ct = contracts.find(c => c.id === p.contractId)
+      if (!ct) return false
+      return filteredUnitIds.has(ct.housingUnitId)
+    })
+    if (dateRange) {
+      result = result.filter(p => {
+        const d = dayjs(p.dueDate)
+        return d.isAfter(dateRange[0].startOf('day').subtract(1, 'ms')) && d.isBefore(dateRange[1].endOf('day').add(1, 'ms'))
+      })
+    }
+    return result.map(p => {
+      const ct = contracts.find(c => c.id === p.contractId)
+      return {
+        ...p,
+        key: p.id,
+        applicantName: ct?.applicantName || '',
+        unitName: ct?.unitName || '',
+      }
+    })
+  }, [payments, contracts, filteredUnitIds, dateRange])
+
+  const multiViolationResidents = useMemo(() => {
+    let result = violations.filter(v => v.violationCount >= 2)
+    result = result.filter(v => filteredUnitIds.has(v.housingUnitId))
+    if (dateRange) {
+      result = result.filter(v => {
+        const d = dayjs(v.detectedAt)
+        return d.isAfter(dateRange[0].startOf('day').subtract(1, 'ms')) && d.isBefore(dateRange[1].endOf('day').add(1, 'ms'))
+      })
+    }
+    return result.map(v => ({ ...v, key: v.id }))
+  }, [violations, filteredUnitIds, dateRange])
+
   const reportSummaryColumns = [
     { title: '小区名称', dataIndex: 'name', key: 'name', width: 180 },
     { title: '区域', dataIndex: 'district', key: 'district', width: 100 },
@@ -587,6 +651,47 @@ export default function Dashboard() {
       key: 'status',
       width: 90,
       render: (s: HousingUnitStatus) => <Tag color={statusColorMap[s]}>{statusLabelMap[s]}</Tag>,
+    },
+  ]
+
+  const expiringContractColumns = [
+    { title: '住户', dataIndex: 'applicantName', key: 'applicantName', width: 100 },
+    { title: '房源', dataIndex: 'unitName', key: 'unitName', width: 140 },
+    { title: '到期日', dataIndex: 'endDate', key: 'endDate', width: 110 },
+    {
+      title: '剩余天数',
+      dataIndex: 'remainingDays',
+      key: 'remainingDays',
+      width: 100,
+      render: (v: number) => (
+        <span style={{ color: v < 30 ? '#EF4444' : v < 60 ? '#F59E0B' : '#EAB308', fontWeight: 600 }}>
+          {v}天
+        </span>
+      ),
+    },
+    { title: '月租', dataIndex: 'monthlyRent', key: 'monthlyRent', width: 100, render: (v: number) => formatCurrency(v) },
+  ]
+
+  const overduePaymentColumns = [
+    { title: '住户', dataIndex: 'applicantName', key: 'applicantName', width: 100 },
+    { title: '房源', dataIndex: 'unitName', key: 'unitName', width: 140 },
+    { title: '欠费月份', dataIndex: 'month', key: 'month', width: 100 },
+    { title: '金额', dataIndex: 'amount', key: 'amount', width: 90, render: (v: number) => formatCurrency(v) },
+    { title: '滞纳金', dataIndex: 'lateFee', key: 'lateFee', width: 90, render: (v: number) => formatCurrency(v) },
+    { title: '逾期天数', dataIndex: 'overdueDays', key: 'overdueDays', width: 90, render: (v: number) => <span style={{ color: '#EF4444', fontWeight: 600 }}>{v}天</span> },
+  ]
+
+  const multiViolationColumns = [
+    { title: '住户', dataIndex: 'applicantName', key: 'applicantName', width: 100 },
+    { title: '房源', dataIndex: 'unitName', key: 'unitName', width: 140 },
+    { title: '违规类型', key: 'type', width: 110, render: (_: any, r: any) => getViolationTypeLabel(r.type) },
+    { title: '累计次数', dataIndex: 'violationCount', key: 'violationCount', width: 90, render: (v: number) => <span style={{ color: '#EF4444', fontWeight: 600 }}>{v}次</span> },
+    {
+      title: '是否触发清退',
+      dataIndex: 'evictionTriggered',
+      key: 'evictionTriggered',
+      width: 120,
+      render: (v: boolean) => <Tag color={v ? 'red' : 'default'}>{v ? '是' : '否'}</Tag>,
     },
   ]
 
@@ -909,6 +1014,84 @@ export default function Dashboard() {
           size="middle"
           className="dashboard-table"
         />
+      </div>
+
+      <div
+        className="rounded-2xl p-5"
+        style={{ background: '#1E293B', border: '1px solid #334155' }}
+      >
+        <div className="flex items-center gap-2 mb-4">
+          <AlertTriangle size={18} style={{ color: '#F59E0B' }} />
+          <h3 className="text-base font-semibold text-white">合同到期与欠费预警</h3>
+        </div>
+        <div className="grid grid-cols-3 gap-4">
+          <div
+            className="rounded-xl p-4"
+            style={{ background: '#0F172A', border: '1px solid #1E293B' }}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm text-slate-400">即将到期合同</span>
+              <span
+                className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                style={{ background: 'rgba(245,158,11,0.15)', color: '#F59E0B' }}
+              >
+                {expiringContracts.length}条
+              </span>
+            </div>
+            <Table
+              dataSource={expiringContracts}
+              columns={expiringContractColumns}
+              pagination={{ pageSize: 5, size: 'small' }}
+              scroll={{ x: 550 }}
+              size="small"
+              className="dashboard-table"
+            />
+          </div>
+          <div
+            className="rounded-xl p-4"
+            style={{ background: '#0F172A', border: '1px solid #1E293B' }}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm text-slate-400">逾期缴费</span>
+              <span
+                className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                style={{ background: 'rgba(239,68,68,0.15)', color: '#EF4444' }}
+              >
+                {overduePaymentsData.length}条
+              </span>
+            </div>
+            <Table
+              dataSource={overduePaymentsData}
+              columns={overduePaymentColumns}
+              pagination={{ pageSize: 5, size: 'small' }}
+              scroll={{ x: 610 }}
+              size="small"
+              className="dashboard-table"
+            />
+          </div>
+          <div
+            className="rounded-xl p-4"
+            style={{ background: '#0F172A', border: '1px solid #1E293B' }}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm text-slate-400">多次违规住户</span>
+              <span
+                className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                style={{ background: 'rgba(139,92,246,0.15)', color: '#8B5CF6' }}
+              >
+                {multiViolationResidents.length}条
+              </span>
+            </div>
+            <Table
+              dataSource={multiViolationResidents}
+              columns={multiViolationColumns}
+              pagination={{ pageSize: 5, size: 'small' }}
+              scroll={{ x: 560 }}
+              size="small"
+              className="dashboard-table"
+            />
+          </div>
+        </div>
       </div>
 
       {renderReportModal()}

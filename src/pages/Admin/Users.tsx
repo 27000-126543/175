@@ -188,6 +188,9 @@ export default function Users() {
   const handleAdd = () => {
     setEditingUser(null)
     form.resetFields()
+    if (isCommunityAdmin && currentUser) {
+      form.setFieldsValue({ communityId: currentUser.communityId })
+    }
     setModalOpen(true)
   }
 
@@ -243,7 +246,13 @@ export default function Users() {
           return
         }
         let communityId = values.communityId || ''
+        if (isCommunityAdmin && currentUser && !communityId) {
+          communityId = currentUser.communityId
+        }
         if (values.role === 'district_admin') {
+          if (isDistrictAdmin && currentUser && !communityId) {
+            communityId = currentUser.communityId
+          }
           const community = communities.find(c => c.id === communityId)
           if (community) communityId = community.district
         }
